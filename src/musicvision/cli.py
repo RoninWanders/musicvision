@@ -39,9 +39,19 @@ def setup_logging(verbose: bool = False) -> None:
 
 def cmd_create(args: argparse.Namespace) -> None:
     from musicvision.project import ProjectService
+    from musicvision.utils.gpu import apply_hardware_profile, detect_hardware_profile
 
     project_dir = Path(args.directory).resolve()
     svc = ProjectService.create(project_dir, name=args.name)
+    profile = detect_hardware_profile()
+    if profile.vram_gb > 0 and profile.vram_gb < 16.0:
+        svc.config = apply_hardware_profile(svc.config, profile)
+        svc.save()
+        print(
+            f"✓ Applied '{profile.name}' profile "
+            f"(tier={profile.recommended_humo_tier.value}, block_swap={profile.recommended_block_swap}, "
+            f"image={profile.recommended_image_model}, ltx_offload={profile.recommended_ltx_offload})"
+        )
     print(f"✓ Created project '{svc.config.name}' at {project_dir}")
 
 
@@ -311,7 +321,7 @@ def cmd_detect_hardware(args: argparse.Namespace) -> None:
     """Print GPU info and recommended HuMo tier."""
     try:
         from musicvision.models import TIER_VRAM_GB
-        from musicvision.utils.gpu import detect_devices, recommend_tier, vram_info
+        from musicvision.utils.gpu import detect_devices, detect_hardware_profile, recommend_tier, vram_info
     except ImportError as exc:
         print(f"Error importing GPU module: {exc}")
         print("Ensure torch is installed: pip install torch")

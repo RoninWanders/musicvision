@@ -16,7 +16,7 @@ import logging
 import re
 import subprocess
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import torch
@@ -231,7 +231,165 @@ def recommend_tier(device_map: DeviceMap) -> HumoTier:
         return HumoTier.GGUF_Q6
     if primary_gb >= 12:
         return HumoTier.GGUF_Q4
+    if primary_gb >= 7.5:
+        return HumoTier.GGUF_Q4
     return HumoTier.PREVIEW
+
+
+@dataclass(frozen=True)
+class HardwareProfile:
+    """Hardware-tuned defaults for local consumer GPUs (including 8 GB laptops + 32 GB RAM)."""
+
+    name: str
+    vram_gb: float
+    ram_gb: float
+    recommended_humo_tier: HumoTier
+    recommended_block_swap: int
+    recommended_humo_resolution: str
+    recommended_image_model: str
+    recommended_ltx_offload: str
+    recommended_ltx_width: int
+    recommended_ltx_height: int
+    recommended_ltx_frames: int
+    recommended_upscaler: str
+
+
+def _detect_system_ram_gb() -> float:
+    """Return total system RAM in GiB (falls back to 16.0 if unavailable)."""
+    try:
+        import psutil
+
+        return psutil.virtual_memory().total / 1024**3
+    except ImportError:
+        try:
+            with open("/proc/meminfo") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        kb = int(line.split()[1])
+                        return kb / (1024**2)
+        except OSError:
+            pass
+    return 16.0
+
+
+def _detect_primary_vram_gb() -> float:
+    """Return primary CUDA GPU VRAM in GiB, or 0.0 when CUDA is unavailable."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
+            return 0.0
+        return max(
+            torch.cuda.get_device_properties(i).total_memory / 1024**3
+            for i in range(torch.cuda.device_count())
+        )
+    except Exception:
+        return 0.0
+
+
+def recommend_block_swap(vram_gb: float, ram_gb: float = 32.0) -> int:
+    """Recommend HuMo DiT CPU<->GPU block swap count (out of ~40 blocks)."""
+    if vram_gb >= 20.0:
+        return 0
+    if vram_gb >= 16.0:
+        return 14
+    if vram_gb >= 12.0:
+        return 24
+    # 8 GB VRAM laptops with >=24 GB DDR5 RAM (e.g. RTX 5070 8GB + 32GB RAM)
+    # offload 34 of 40 blocks to system RAM while keeping active compute on GPU.
+    if vram_gb >= 7.5 and ram_gb >= 24.0:
+        return 34
+    return 36
+
+
+def detect_hardware_profile(
+    vram_gb: float | None = None,
+    ram_gb: float | None = None,
+) -> HardwareProfile:
+    """Build a HardwareProfile from detected (or explicitly supplied) VRAM and RAM."""
+    from musicvision.models import HumoTier
+
+    resolved_vram = _detect_primary_vram_gb() if vram_gb is None else float(vram_gb)
+    resolved_ram = _detect_system_ram_gb() if ram_gb is None else float(ram_gb)
+
+    if resolved_vram >= 20.0:
+        return HardwareProfile(
+            name="desktop_20gb_plus",
+            vram_gb=round(resolved_vram, 1),
+            ram_gb=round(resolved_ram, 1),
+            recommended_humo_tier=HumoTier.FP8_SCALED,
+            recommended_block_swap=0,
+            recommended_humo_resolution="544p",
+            recommended_image_model="flux-dev",
+            recommended_ltx_offload="model",
+            recommended_ltx_width=768,
+            recommended_ltx_height=512,
+            recommended_ltx_frames=121,
+            recommended_upscaler="seedvr2",
+        )
+    if resolved_vram >= 12.0:
+        return HardwareProfile(
+            name="mid_12gb_16gb",
+            vram_gb=round(resolved_vram, 1),
+            ram_gb=round(resolved_ram, 1),
+            recommended_humo_tier=HumoTier.GGUF_Q6 if resolved_vram >= 16.0 else HumoTier.GGUF_Q4,
+            recommended_block_swap=recommend_block_swap(resolved_vram, resolved_ram),
+            recommended_humo_resolution="480p",
+            recommended_image_model="z-image-turbo",
+            recommended_ltx_offload="sequential",
+            recommended_ltx_width=640,
+            recommended_ltx_height=384,
+            recommended_ltx_frames=81,
+            recommended_upscaler="real_esrgan",
+        )
+    if resolved_vram >= 7.5:
+        return HardwareProfile(
+            name="laptop_8gb_32gb" if resolved_ram >= 24.0 else "laptop_8gb",
+            vram_gb=round(resolved_vram, 1),
+            ram_gb=round(resolved_ram, 1),
+            recommended_humo_tier=HumoTier.GGUF_Q4 if resolved_ram >= 24.0 else HumoTier.PREVIEW,
+            recommended_block_swap=recommend_block_swap(resolved_vram, resolved_ram),
+            recommended_humo_resolution="384p" if resolved_ram < 24.0 else "480p",
+            recommended_image_model="z-image-turbo",
+            recommended_ltx_offload="sequential",
+            recommended_ltx_width=512,
+            recommended_ltx_height=320,
+            recommended_ltx_frames=65,
+            recommended_upscaler="real_esrgan",
+        )
+    return HardwareProfile(
+        name="cpu_or_low_vram",
+        vram_gb=round(resolved_vram, 1),
+        ram_gb=round(resolved_ram, 1),
+        recommended_humo_tier=HumoTier.PREVIEW,
+        recommended_block_swap=36,
+        recommended_humo_resolution="384p",
+        recommended_image_model="z-image-turbo",
+        recommended_ltx_offload="sequential",
+        recommended_ltx_width=480,
+        recommended_ltx_height=320,
+        recommended_ltx_frames=49,
+        recommended_upscaler="real_esrgan",
+    )
+
+
+def apply_hardware_profile(project_config: Any, profile: HardwareProfile | None = None) -> Any:
+    """Return a copy of ProjectConfig tuned for the target HardwareProfile."""
+    from musicvision.models import ImageModel, UpscalerType
+
+    prof = profile or detect_hardware_profile()
+    updated = project_config.model_copy(deep=True)
+    updated.humo.tier = prof.recommended_humo_tier
+    updated.humo.block_swap_count = prof.recommended_block_swap
+    updated.humo.resolution = prof.recommended_humo_resolution
+    updated.image_gen.model = ImageModel(prof.recommended_image_model)
+    updated.ltx_video.cpu_offload = prof.recommended_ltx_offload
+    updated.ltx_video.width = prof.recommended_ltx_width
+    updated.ltx_video.height = prof.recommended_ltx_height
+    updated.ltx_video.num_frames = prof.recommended_ltx_frames
+    updated.ltx_video.vae_tiling = True
+    updated.upscaler.upscaler_override = UpscalerType(prof.recommended_upscaler)
+    return updated
 
 
 def is_oom_error(exc: BaseException) -> bool:
