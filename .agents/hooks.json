@@ -1,0 +1,44 @@
+{
+  "protect-paths": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ./hooks/protect-paths.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "production-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ./hooks/production-gate.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "lint-changed": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ./hooks/lint-changed.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

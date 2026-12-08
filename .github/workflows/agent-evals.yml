@@ -1,0 +1,36 @@
+name: Agent evals
+
+# CLAUDE.md and .claude/** are production config for the agents. This is their test suite.
+on:
+  pull_request:
+    paths:
+      - 'CLAUDE.md'
+      - '.claude/**'
+      - 'workflows/**'
+      - 'scripts/**'
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hook regression tests
+        run: bash scripts/test-hooks.sh
+
+      - name: Workflow logic tests
+        run: node scripts/test-review-fanout.mjs && node scripts/test-plan-panel.mjs
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Run evals
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EVAL_MIN_PASS: '100'
+        run: bash evals/run.sh

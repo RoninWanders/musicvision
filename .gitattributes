@@ -1,0 +1,5 @@
+# AI builders kit: these scripts run under bash, and a CRLF line ending breaks them.
+.claude/hooks/*.sh text eol=lf
+scripts/*.sh text eol=lf
+evals/*.sh text eol=lf
+.agents/hooks/*.sh text eol=lf

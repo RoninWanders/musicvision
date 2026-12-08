@@ -1,0 +1,31 @@
+# bands.yaml — Maintain-stage autonomy tiers (template)
+# Detection is deterministic (no model): rolling mean/stddev + Western Electric rules,
+# version-controlled and unit-tested. The model only acts when a band is breached,
+# and only within the tier's allowance. A 3-sigma diagnosis is written in the
+# intent.md format — that is how Maintain closes the loop back to Plan.
+
+metrics:
+  - name: ci_test_failure_rate
+    baseline: rolling_30d
+    rules: western_electric
+    tiers:
+      - sigma: 1
+        action: log            # script only; Claude not invoked
+      - sigma: 2
+        action: diagnose       # read-only investigation
+        tools: "Read,Grep,Bash(gh run view *)"
+      - sigma: 3
+        action: propose        # may open a PR into the review gate, or run a pre-approved runbook
+        routes: [pull_request, "runbook:rollback-deploy"]
+
+  - name: post_deploy_5xx_rate
+    baseline: rolling_30d
+    rules: western_electric
+    tiers:
+      - { sigma: 1, action: log }
+      - { sigma: 2, action: diagnose, tools: "Read,Grep,Bash(gh run view *)" }
+      - { sigma: 3, action: propose, routes: ["runbook:rollback-deploy"] }
+
+# Triggers: scheduled workflow, monitoring webhook, or cron — Claude runs statelessly
+# via `claude -p` or the Agent SDK. On-call triages 3-sigma output (fix now / schedule /
+# dismiss); dismissals tune these bands; every shipped fix adds an eval in evals/.

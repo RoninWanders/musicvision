@@ -146,3 +146,19 @@ desktop.ini
 # ---------------------------------------------------------------------------
 *.log
 logs/
+
+# AI builders kit
+.claude/.bugfix-in-progress
+.claude/scratch/
+.claude/settings.local.json
+docs/notes/wip-*.md
+evals/.runs/
+result.json
+!.claude/agents/
+!.claude/skills/
+!.claude/hooks/
+
+# AI builders kit (Antigravity/Gemini)
+!.agents/skills/
+.agents/.bugfix-in-progress
+.agents/scratch/
